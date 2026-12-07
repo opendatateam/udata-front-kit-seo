@@ -1,0 +1,6 @@
+.venv
+.git
+.envrc
+dist/*
+!dist/.gitkeep
+__pycache__

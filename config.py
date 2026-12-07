@@ -1,3 +1,4 @@
+import json
 import os
 
 from dataclasses import asdict, dataclass
@@ -5,13 +6,19 @@ from enum import StrEnum
 
 import dacite
 import requests
-import yaml
 
 
 class DeployEnv(StrEnum):
     PROD = "prod"
     PREPROD = "preprod"
     DEMO = "demo"
+
+
+SITE_CONFIG_URLS = {
+    DeployEnv.PROD: "https://{site}.data.gouv.fr/site-config.json",
+    DeployEnv.PREPROD: "https://{site}.preprod.data.gouv.fr/site-config.json",
+    DeployEnv.DEMO: "https://demo.{site}.data.gouv.fr/site-config.json",
+}
 
 
 @dataclass
@@ -78,25 +85,25 @@ def parse_config() -> tuple[Config, str]:
         raise ValueError("SITE env var not set.")
     print(f"-> site: {site!r}")
 
-    # map ecologie to ecospheres if needed
-    gh_site = site if site != "ecologie" else "ecospheres"
-    print(f"-> gh_site: {gh_site!r}")
-
-    git_ref = os.getenv("GIT_REF")
-    gh_branch = f"{gh_site}-{deploy_env}" if not git_ref else git_ref
-    gh_url = f"https://raw.githubusercontent.com/opendatateam/udata-front-kit/refs/heads/{gh_branch}/configs/{gh_site}/config.yaml"
-    print(f"-> config url: {gh_url!r}")
+    config_url = os.getenv("CONFIG_URL") or SITE_CONFIG_URLS[deploy_env].format(site=site)
+    print(f"-> config url: {config_url!r}")
 
     try:
-        r = requests.get(gh_url)
+        r = requests.get(config_url, timeout=30)
         r.raise_for_status()
     except requests.RequestException as e:
-        raise ValueError(f"Could not fetch config from {gh_url}: {e}")
+        raise ValueError(f"Could not fetch config from {config_url}: {e}")
 
-    config_dict = yaml.safe_load(r.text)
+    # a site not serving /site-config.json answers 200 with its fallback HTML page
+    try:
+        config_dict = r.json()
+    except ValueError as e:
+        content_type = r.headers.get("Content-Type")
+        raise ValueError(f"Config at {config_url} is not JSON (Content-Type: {content_type!r}): {e}")
+
     config = dacite.from_dict(Config, config_dict)
 
-    print(f"-> seo config:\n{yaml.dump(asdict(config.website.seo), default_flow_style=False, indent=2)}")
+    print(f"-> seo config:\n{json.dumps(asdict(config.website.seo), indent=2, ensure_ascii=False)}")
 
     # config object, site/env path like ecologie/prod
     return config, f"{site}/{deploy_env.value}"
